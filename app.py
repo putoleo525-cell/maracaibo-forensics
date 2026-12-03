@@ -1,13 +1,15 @@
-"""Phase A — Maracaibo Cross-Domain Environmental Forensics (Streamlit App).
+"""Maracaibo Cross-Domain Environmental Forensics — Interactive Dashboard.
 
 Connects live public NASA CMR (Air + Land + Water) and NASA GIBS satellite
-imagery over Lake Maracaibo (Estado Zulia, Venezuela), detects cross-domain
-co-occurrence windows, and exports verifiable forensic dossiers.
+imagery over Lake Maracaibo (Estado Zulia, Venezuela), renders exact 60m
+NASA EMIT methane plume polygons, detects cross-domain co-occurrence windows,
+displays verified pixel-level reports, and exports reproducible dossiers.
 """
 
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 import folium
 import plotly.express as px
 import streamlit as st
@@ -29,6 +31,8 @@ st.set_page_config(
     layout="wide",
 )
 
+REPORTS_DIR = Path(__file__).parent / "reports"
+
 
 @st.cache_data(ttl=900, show_spinner=False)
 def cached_cmr_query(
@@ -49,31 +53,58 @@ def cached_cmr_query(
 def main() -> None:
     st.title("🛰️ Maracaibo Cross-Domain Environmental Forensics")
     st.caption(
-        "Motor forense ambiental abierto (Fase A) — Cruce simultáneo de **Aire + Tierra + Agua** "
-        "con datos satelitales oficiales de la **NASA** sobre el **Lago de Maracaibo (Estado Zulia, Venezuela)**."
+        "Motor forense ambiental abierto — Cruce simultáneo de **Aire + Tierra + Agua** "
+        "con datos satelitales oficiales de la **NASA** sobre la **Cuenca del Lago de Maracaibo (Estado Zulia, Venezuela)**."
     )
+
+    today = date.today()
+    presets = {
+        "plumes_aug2026": {
+            "label": "🔥 Evento 21 Ago 2026 — 15 Plumas de Metano (NASA EMIT)",
+            "region": "maracaibo_full",
+            "start": date(2026, 8, 18),
+            "end": date(2026, 8, 25),
+        },
+        "cabimas_thermal": {
+            "label": "🌡️ Cabimas / La Salina — Ventana Tri-Dominio (Sep 2026)",
+            "region": "cabimas_salina",
+            "start": date(2026, 9, 18),
+            "end": date(2026, 9, 26),
+        },
+        "recent_45d": {
+            "label": "📅 Últimos 45 días (Monitoreo Reciente)",
+            "region": "maracaibo_full",
+            "start": today - timedelta(days=47),
+            "end": today - timedelta(days=2),
+        },
+    }
 
     # ---------------- Sidebar Controls ----------------
     with st.sidebar:
         st.header("⚙️ Parámetros Forenses")
 
+        preset_key = st.selectbox(
+            "Caso de estudio / Preset",
+            options=list(presets.keys()),
+            format_func=lambda k: presets[k]["label"],
+        )
+        preset = presets[preset_key]
+
+        region_keys = list(REGIONS.keys())
         region_key = st.selectbox(
             "Zona de estudio (Estado Zulia)",
-            options=list(REGIONS.keys()),
+            options=region_keys,
+            index=region_keys.index(preset["region"]),
             format_func=lambda k: REGIONS[k].name,
         )
         region = REGIONS[region_key]
         st.caption(region.description)
 
-        today = date.today()
-        default_end = today - timedelta(days=2)
-        default_start = default_end - timedelta(days=45)
-
         col_d1, col_d2 = st.columns(2)
         with col_d1:
-            start_date = st.date_input("Desde", value=default_start, max_value=today)
+            start_date = st.date_input("Desde", value=preset["start"], max_value=today)
         with col_d2:
-            end_date = st.date_input("Hasta", value=default_end, max_value=today)
+            end_date = st.date_input("Hasta", value=min(preset["end"], today), max_value=today)
 
         if start_date > end_date:
             st.error("La fecha 'Desde' no puede ser mayor que 'Hasta'.")
@@ -106,7 +137,7 @@ def main() -> None:
         st.divider()
         st.subheader("🗺️ Capa Satelital en Vivo (NASA GIBS)")
         gibs_key = st.selectbox(
-            "Capa satelital",
+            "Capa satelital opcional",
             options=list(GIBS_LAYERS.keys()),
             format_func=lambda k: GIBS_LAYERS[k]["name"],
         )
@@ -120,16 +151,9 @@ def main() -> None:
         if has_earthdata_credentials():
             st.success("NASA Earthdata: Autenticado (.env)")
         else:
-            st.info(
-                "Modo Público Activo (NASA CMR + GIBS). "
-                "Cuando confirmes tu cuenta Earthdata, agrégala en `.env` para descargar NetCDF crudos."
-            )
+            st.info("Modo Público Activo (NASA CMR + GIBS + Polígonos EMIT).")
 
-        run_query = st.button("🔍 Ejecutar Análisis Forense", type="primary", use_container_width=True)
-
-    # Run query on first load or when button is pressed
-    if run_query or "forensics_loaded" not in st.session_state:
-        st.session_state["forensics_loaded"] = True
+        st.button("🔍 Actualizar Análisis", type="primary", use_container_width=True)
 
     if not selected_datasets:
         st.warning("Selecciona al menos una colección de la NASA en la barra lateral.")
@@ -169,11 +193,12 @@ def main() -> None:
     k6.metric("🔗 Ventanas Tri-Dominio", m["tri_domain_windows_found"])
 
     # ---------------- Main Tabs ----------------
-    tab_map, tab_corr, tab_dossier = st.tabs(
+    tab_map, tab_corr, tab_dossier, tab_reports = st.tabs(
         [
-            "🗺️ Mapa Satelital (NASA GIBS)",
+            "🗺️ Mapa Satelital Forense",
             "📈 Correlación Aire + Tierra + Agua",
-            "📄 Evidencia y Dossier Forense",
+            "📄 Evidencia y Dossier Verificable",
+            "📑 Informes Científicos Verificados",
         ]
     )
 
@@ -187,7 +212,6 @@ def main() -> None:
             tiles=None,
         )
 
-        # Free high-resolution satellite base map (zoom up to 18, no API key required)
         folium.TileLayer(
             tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
             attr="Esri World Imagery",
@@ -226,7 +250,7 @@ def main() -> None:
             tooltip=f"ROI: {region.name}",
         ).add_to(fmap)
 
-        # Plot exact NASA EMIT Methane Plume polygons in bright orange/red
+        # Plot exact NASA EMIT Methane Plume polygons
         if not df.empty:
             plume_df = df[df["short_name"] == "EMITL2BCH4PLM"]
             for _, row in plume_df.iterrows():
@@ -242,7 +266,7 @@ def main() -> None:
                                 f"<b>🔥 Pluma de Metano (NASA EMIT)</b><br>"
                                 f"Fecha: {row['time_start']}<br>"
                                 f"ID: <code>{row['granule_id']}</code><br>"
-                                f"Centro aprox: {coords[0][0]:.4f}, {coords[0][1]:.4f}"
+                                f"Coord: {coords[0][0]:.4f}, {coords[0][1]:.4f}"
                             )
                             if row.get("browse_url"):
                                 popup_html += f"<br><a href='{row['browse_url']}' target='_blank'>Ver imagen NASA JPL</a>"
@@ -259,7 +283,6 @@ def main() -> None:
                     except Exception:
                         continue
 
-        # Put satellite scene footprints in an optional toggleable layer (off by default to avoid clutter)
         footprints_group = folium.FeatureGroup(name="Huellas de escenas NASA (cuadros)", show=False)
         domain_colors = {"air": "#ff6b6b", "land": "#51cf66", "water": "#339af0"}
         if not df.empty:
@@ -284,14 +307,14 @@ def main() -> None:
         folium.LayerControl().add_to(fmap)
         st_folium(fmap, width=None, height=540, returned_objects=[])
         st.caption(
-            f"Capa GIBS activa: **{GIBS_LAYERS[gibs_key]['name']}** ({gibs_date.isoformat()}) · "
-            f"Bounding Box: `{region.bbox}`"
+            "Haz clic en cualquier pluma roja/naranja para ver su `Granule ID` oficial de la NASA y la imagen de NASA JPL. "
+            "Usa el botón de capas (arriba a la derecha del mapa) para activar NASA GIBS o huellas de escenas."
         )
 
     with tab_corr:
         st.subheader("Línea de Tiempo Multi-Dominio (Aire + Tierra + Agua)")
         if df.empty:
-            st.info("No se encontraron escenas NASA CMR en este rango de fechas. Amplía el rango en la barra lateral.")
+            st.info("No se encontraron escenas NASA CMR en este rango de fechas.")
         else:
             daily = (
                 df.groupby(["obs_date", "domain"], as_index=False)
@@ -357,6 +380,19 @@ def main() -> None:
                 "data_url",
             ]
             st.dataframe(df[show_cols], use_container_width=True, height=380)
+
+    with tab_reports:
+        st.subheader("Informes Cuantitativos Verificados (GeoTIFF + GeoJSON NASA JPL)")
+        report_files = sorted(REPORTS_DIR.glob("*.md")) if REPORTS_DIR.exists() else []
+        if not report_files:
+            st.info("No se encontraron informes en la carpeta `reports/`.")
+        else:
+            chosen = st.selectbox(
+                "Selecciona un informe técnico",
+                options=report_files,
+                format_func=lambda p: p.name,
+            )
+            st.markdown(chosen.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
