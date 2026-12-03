@@ -47,7 +47,7 @@ maracaibo-forensics/
 ## Quickstart
 
 ```bash
-git clone <your-repo-url>
+git clone
 cd maracaibo-forensics
 python -m venv .venv
 # Windows: .venv\Scripts\activate  |  Linux/Mac: source .venv/bin/activate
